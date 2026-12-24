@@ -104,3 +104,78 @@ struct CardBackground: ViewModifier {
 extension View {
     func card() -> some View { modifier(CardBackground()) }
 }
+
+// MARK: - 品牌
+
+extension Color {
+    /// 和应用图标底色一致的蓝色。
+    static let brand = Color(red: 0.04, green: 0.52, blue: 1.0)
+}
+
+/// 应用图标里的扫帚（几何与 scripts/make_icon.swift 完全相同），可以像 SF Symbol 一样缩放和着色。
+struct BroomShape: Shape {
+    private static let unitPath: CGPath = {
+        // 与图标脚本相同的坐标（y 轴向上）。
+        let parts = CGMutablePath()
+        parts.addPath(CGPath(roundedRect: CGRect(x: -30, y: 40, width: 60, height: 330),
+                             cornerWidth: 30, cornerHeight: 30, transform: nil))
+        parts.addPath(CGPath(roundedRect: CGRect(x: -95, y: -20, width: 190, height: 70),
+                             cornerWidth: 22, cornerHeight: 22, transform: nil))
+        let bristles = CGMutablePath()
+        bristles.move(to: CGPoint(x: -105, y: -40))
+        bristles.addLine(to: CGPoint(x: 105, y: -40))
+        bristles.addLine(to: CGPoint(x: 185, y: -330))
+        bristles.addQuadCurve(to: CGPoint(x: -185, y: -330), control: CGPoint(x: 0, y: -365))
+        bristles.closeSubpath()
+
+        let slits = CGMutablePath()
+        for x in [-62.0, 0.0, 62.0] {
+            slits.move(to: CGPoint(x: x * 0.55, y: -150))
+            slits.addLine(to: CGPoint(x: x * 1.35, y: -380))
+        }
+        let slitArea = slits.copy(strokingWithWidth: 22, lineCap: .round, lineJoin: .round, miterLimit: 10)
+
+        let broom = parts.union(bristles).subtracting(slitArea)
+        // 和图标一样倾斜，再把 y 轴翻转成 SwiftUI 的方向。
+        var transform = CGAffineTransform(scaleX: 1, y: -1).rotated(by: -.pi / 5.5)
+        return broom.copy(using: &transform) ?? broom
+    }()
+
+    func path(in rect: CGRect) -> Path {
+        let path = Self.unitPath
+        let bounds = path.boundingBoxOfPath
+        let scale = min(rect.width / bounds.width, rect.height / bounds.height)
+        var transform = CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -bounds.midX, y: -bounds.midY)
+        return Path(path.copy(using: &transform) ?? path)
+    }
+}
+
+/// 行内使用的扫帚标记（替代 sparkles）。
+struct BroomGlyph: View {
+    var size: CGFloat = 12
+
+    var body: some View {
+        BroomShape()
+            .frame(width: size, height: size)
+    }
+}
+
+/// 应用图标：蓝色圆角方块 + 白色扫帚，和 scripts/make_icon.swift 画的一致。
+/// 直接绘制而不是读取系统里的应用图标，避免图标缓存没刷新时显示成占位图。
+struct AppIconImage: View {
+    var size: CGFloat = 32
+
+    var body: some View {
+        // 图标脚本里方块占画布的 824/1024，扫帚约占方块的 60%。
+        RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+            .fill(Color.brand)
+            .overlay {
+                BroomShape()
+                    .fill(.white)
+                    .padding(size * 0.2)
+            }
+            .frame(width: size, height: size)
+    }
+}

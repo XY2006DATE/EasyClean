@@ -88,9 +88,12 @@ private struct DiskStatus: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 if model.totalCleanable > 0 {
-                    Label("可清理 \(Format.bytes(model.totalCleanable))", systemImage: "sparkles")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.tint)
+                    HStack(spacing: 4) {
+                        BroomGlyph(size: 10)
+                        Text("可清理 \(Format.bytes(model.totalCleanable))")
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Color.brand)
                 }
             }
             .padding(10)
@@ -212,7 +215,7 @@ private struct SectionView: View {
                     if model.isCleaning {
                         ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: "sparkles")
+                        BroomGlyph(size: 13)
                     }
                     Text(count == 0 ? "清理" : "清理 \(Format.bytes(size))")
                 }

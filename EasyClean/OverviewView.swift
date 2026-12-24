@@ -108,7 +108,7 @@ struct OverviewView: View {
                          caption: "共 \(Format.bytes(container.capacity))")
                 StatTile(title: "可用", value: container.free, symbol: "checkmark.circle.fill", color: .green,
                          caption: model.purgeable.flatMap { $0 > 0 ? "另有 \(Format.bytes($0)) 可自动清除" : nil })
-                StatTile(title: "EasyClean 可清理", value: model.totalCleanable, symbol: "sparkles", color: .purple,
+                StatTile(title: "EasyClean 可清理", value: model.totalCleanable, symbol: "", color: .brand, useAppIcon: true,
                          caption: model.scanning.isEmpty ? "点下方分类查看" : "仍在扫描…")
             }
             if model.isAnalyzing {
@@ -337,14 +337,16 @@ private struct NodeRow: View {
                 Button {
                     model.currentSection = section
                 } label: {
-                    Label(compactTag ? Format.bytes(cleanable.size) : "可清理 \(Format.bytes(cleanable.size))",
-                          systemImage: "sparkles")
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.purple.opacity(0.12), in: Capsule())
-                        .foregroundStyle(.purple)
+                    HStack(spacing: 4) {
+                        BroomGlyph(size: 11)
+                        Text(compactTag ? Format.bytes(cleanable.size) : "可清理 \(Format.bytes(cleanable.size))")
+                    }
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.brand.opacity(0.12), in: Capsule())
+                    .foregroundStyle(Color.brand)
                 }
                 .buttonStyle(.plain)
                 .help("可清理 \(Format.bytes(cleanable.size))，在“\(section.title)”中查看")
@@ -371,11 +373,16 @@ private struct StatTile: View {
     let value: Int64
     let symbol: String
     let color: Color
+    var useAppIcon = false
     var caption: String?
 
     var body: some View {
         HStack(spacing: 10) {
-            SymbolBadge(symbol: ItemStyle.Symbol(name: symbol, color: color), size: 34)
+            if useAppIcon {
+                AppIconImage(size: 34)
+            } else {
+                SymbolBadge(symbol: ItemStyle.Symbol(name: symbol, color: color), size: 34)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.caption).foregroundStyle(.secondary)
                 Text(Format.bytes(value))
