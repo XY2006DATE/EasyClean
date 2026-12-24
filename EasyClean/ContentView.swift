@@ -8,16 +8,21 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
-    @State private var section: CleanSection? = .projects
 
     var body: some View {
+        @Bindable var model = model
         NavigationSplitView {
-            Sidebar(section: $section)
+            Sidebar(section: $model.currentSection)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 220)
         } detail: {
-            if let section {
+            switch model.currentSection {
+            case .overview:
+                OverviewView()
+            case let section?:
                 SectionView(section: section)
                     .id(section)
+            case nil:
+                EmptyView()
             }
         }
         .task { model.scanAll() }
@@ -38,10 +43,10 @@ private struct Sidebar: View {
                     HStack {
                         Label(section.title, systemImage: section.symbol)
                         Spacer()
-                        if model.scanning.contains(section) {
+                        if model.scanning.contains(section) || (section == .overview && model.isAnalyzing) {
                             ProgressView().controlSize(.mini)
                         }
-                        Text(Format.bytes(model.total(section)))
+                        Text(Format.bytes(section == .overview ? (model.container?.used ?? 0) : model.total(section)))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -56,7 +61,9 @@ private struct DiskStatus: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let volume = model.volume, volume.total > 0 {
+        // 有 APFS 容器信息时用它（和空间分析一致），否则退回卷的可用空间。
+        let status: (available: Int64, total: Int64)? = model.container.map { ($0.free, $0.capacity) } ?? model.volume
+        if let volume = status, volume.total > 0 {
             let used = Double(volume.total - volume.available) / Double(volume.total)
             VStack(alignment: .leading, spacing: 6) {
                 Text("磁盘可用 \(Format.bytes(volume.available))")

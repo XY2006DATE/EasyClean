@@ -14,6 +14,14 @@ final class AppModel {
     var lastResult: CleanResult?
     var isCleaning = false
     var volume: (available: Int64, total: Int64)?
+    var currentSection: CleanSection? = .overview
+
+    // 空间分析
+    var diskTree: DiskNode?
+    var container: ContainerInfo?
+    var isAnalyzing = false
+    var analyzedBytes: Int64 = 0
+    @ObservationIgnored private var analysisTask: Task<Void, Never>?
 
     /// 只显示这么多天没动过的项目（0 表示不过滤）。
     var minimumAgeDays: Int = 0 {
@@ -90,10 +98,60 @@ final class AppModel {
     // MARK: 扫描
 
     func scanAll() {
-        CleanSection.allCases.forEach(scan)
+        CleanSection.cleanable.forEach(scan)
+        analyzeDisk()
+    }
+
+    func analyzeDisk() {
+        analysisTask?.cancel()
+        isAnalyzing = true
+        analyzedBytes = 0
+        let progress = ScanProgress()
+        analysisTask = Task {
+            let poller = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    analyzedBytes = progress.bytes
+                }
+            }
+            let (tree, info) = await DiskMap.analyze(progress: progress)
+            poller.cancel()
+            guard !Task.isCancelled else { return }
+            diskTree = tree
+            container = info
+            isAnalyzing = false
+        }
+    }
+
+    /// EasyClean 能清理的内容中，位于某个路径之下的总大小（用于空间分析里的"可清理"标记）。
+    func cleanableSize(under path: String) -> (size: Int64, section: CleanSection?) {
+        guard !path.isEmpty, path != "/" else { return (0, nil) }
+        var total: Int64 = 0
+        var bySection: [CleanSection: Int64] = [:]
+        for section in CleanSection.cleanable {
+            for item in items[section] ?? [] {
+                let itemPath = item.url.path
+                if itemPath == path || itemPath.hasPrefix(path + "/") {
+                    total += item.size ?? 0
+                    bySection[section, default: 0] += item.size ?? 0
+                }
+            }
+        }
+        return (total, bySection.max { $0.value < $1.value }?.key)
+    }
+
+    /// 系统可自动清除的空间 = "重要用途可用空间" − 真正未分配的空间。
+    var purgeable: Int64? {
+        guard let container, let volume else { return nil }
+        return volume.available - container.free
+    }
+
+    var totalCleanable: Int64 {
+        CleanSection.cleanable.reduce(0) { $0 + total($1) }
     }
 
     func scan(_ section: CleanSection) {
+        if section == .overview { analyzeDisk(); return }
         scanTasks[section]?.cancel()
         scanning.insert(section)
         let roots = projectRoots
@@ -113,7 +171,7 @@ final class AppModel {
             } else {
                 let found: [CleanItem]
                 switch section {
-                case .projects: found = []
+                case .projects, .overview: found = []
                 case .devCaches: found = await Scanner.findDevCaches()
                 case .devices: found = await DeviceScanner.findAll()
                 case .appCaches: found = await Scanner.findAppCaches()
@@ -158,6 +216,17 @@ final class AppModel {
 
     func refreshVolume() {
         volume = DiskUsage.volumeStatus()
+        if container != nil {
+            Task {
+                let info = await Self.loadContainer()
+                if let info { container = info }
+            }
+        }
+    }
+
+    @concurrent
+    nonisolated private static func loadContainer() async -> ContainerInfo? {
+        DiskMap.containerInfo()
     }
 
     // MARK: 选择

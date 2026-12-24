@@ -13,6 +13,8 @@ A simple, fast disk cleaner for developers on macOS.</p>
 
 EasyClean 打开即自动扫描，把可以安全重新生成的内容按大小列出来，勾选后一键清理。
 
+**空间分析** — 把整块磁盘算清楚：从 APFS 容器开始（系统卷、预启动、恢复、虚拟内存、数据卷），一直拆到具体文件夹，所有部分加起来正好等于系统报告的已用空间。受系统保护读不到的部分单独列为“无法统计”，不会凭空消失。每一项都标出其中 EasyClean 能清理多少，点一下直接跳到对应的清理页面。
+
 **项目依赖** — 在你指定的目录里查找依赖与构建产物，只有旁边存在对应的项目文件时才会认定（例如 `target` 旁必须有 `Cargo.toml` 或 `pom.xml`），避免误删同名目录。
 
 | 生态 | 清理的目录 |
@@ -91,10 +93,13 @@ CacheDefinition(name: "npm 缓存", group: "JavaScript", path: "~/.npm/_cacache"
 EasyClean/
 ├── EasyCleanApp.swift      应用入口
 ├── ContentView.swift       界面
+├── OverviewView.swift      空间分析页面
 └── Core/
     ├── Rules.swift         清理规则
     ├── Scanner.swift       扫描项目、缓存
     ├── DeviceScanner.swift 模拟器、运行时、Android SDK
+    ├── DiskMap.swift       全盘空间分析
+    ├── DiskLabels.swift    把路径翻译成易懂的名称
     ├── Shell.swift         调用 xcrun / git
     ├── DiskUsage.swift     基于 fts 的大小计算
     ├── Cleaner.swift       删除 / 移到废纸篓

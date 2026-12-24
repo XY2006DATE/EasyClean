@@ -6,6 +6,7 @@
 import Foundation
 
 enum CleanSection: String, CaseIterable, Identifiable, Hashable {
+    case overview
     case projects
     case devCaches
     case devices
@@ -15,6 +16,7 @@ enum CleanSection: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
+        case .overview: "空间分析"
         case .projects: "项目依赖"
         case .devCaches: "开发缓存"
         case .devices: "模拟器与 SDK"
@@ -24,6 +26,7 @@ enum CleanSection: String, CaseIterable, Identifiable, Hashable {
 
     var symbol: String {
         switch self {
+        case .overview: "chart.pie"
         case .projects: "shippingbox"
         case .devCaches: "hammer"
         case .devices: "iphone.gen3"
@@ -31,8 +34,12 @@ enum CleanSection: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// 可清理条目所在的分区（空间分析本身不是）。
+    static var cleanable: [CleanSection] { allCases.filter { $0 != .overview } }
+
     var summary: String {
         switch self {
+        case .overview: "整块磁盘的每一部分占用，加起来正好等于系统报告的已用空间。"
         case .projects: "node_modules、target、.build、Pods、.venv 等可以重新安装或编译出来的目录。"
         case .devCaches: "Xcode、npm、pip、Cargo、Gradle、Homebrew 等工具的全局缓存。"
         case .devices: "iOS 模拟器、模拟器运行时、设备调试符号、Android 模拟器与 SDK 组件，通常是最占空间的部分。"
