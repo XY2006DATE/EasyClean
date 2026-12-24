@@ -10,28 +10,62 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
+    /// 当前进入的文件夹路径（节点 id），空表示顶层。重新分析后按 id 重新定位。
+    @State private var trail: [String] = []
 
     var body: some View {
         VStack(spacing: 0) {
             if let tree = model.diskTree, let container = model.container {
-                summary(tree: tree, container: container)
+                let nodes = Self.resolve(trail, in: tree)
+                let current = nodes.last
+                if current == nil {
+                    summary(tree: tree, container: container)
+                }
+                Breadcrumbs(nodes: nodes, total: current?.size ?? container.used) { depth in
+                    withAnimation(.snappy) { trail = Array(trail.prefix(depth)) }
+                }
                 Divider()
-                List {
-                    OutlineGroup(Self.topLevel(tree), children: \.children) { node in
-                        NodeRow(node: node, total: container.used)
+                let children = current?.children ?? Self.topLevel(tree)
+                let parentSize = current?.size ?? container.used
+                List(children) { node in
+                    NodeRow(node: node, parentSize: parentSize) {
+                        withAnimation(.snappy) { trail.append(node.id) }
                     }
                 }
                 .listStyle(.inset)
                 .scrollContentBackground(.hidden)
+                .id(trail.last ?? "root")
+                .transition(.opacity)
             } else {
                 analyzing
             }
         }
         .navigationTitle("空间分析")
         .toolbar {
-            Button("重新分析", systemImage: "arrow.clockwise") { model.analyzeDisk() }
-                .disabled(model.isAnalyzing)
+            ToolbarItemGroup(placement: .navigation) {
+                Button("上一级", systemImage: "chevron.left") {
+                    withAnimation(.snappy) { _ = trail.popLast() }
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(trail.isEmpty)
+            }
+            ToolbarItem {
+                Button("重新分析", systemImage: "arrow.clockwise") { model.analyzeDisk() }
+                    .disabled(model.isAnalyzing)
+            }
         }
+    }
+
+    /// 把 id 路径解析成节点；某一层找不到时（例如重新分析后文件夹变小被合并）就停在上一层。
+    static func resolve(_ trail: [String], in tree: DiskNode) -> [DiskNode] {
+        var result: [DiskNode] = []
+        var level = topLevel(tree)
+        for id in trail {
+            guard let node = level.first(where: { $0.id == id }), let children = node.children else { break }
+            result.append(node)
+            level = children
+        }
+        return result
     }
 
     private var analyzing: some View {
@@ -166,25 +200,80 @@ private struct FlowLegend: View {
 
 // MARK: - 行
 
+private struct Breadcrumbs: View {
+    let nodes: [DiskNode]
+    let total: Int64
+    let jump: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            crumb("全部", systemImage: "internaldrive", isCurrent: nodes.isEmpty) { jump(0) }
+            ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                crumb(DiskLabels.label(for: node).title, systemImage: nil, isCurrent: index == nodes.count - 1) {
+                    jump(index + 1)
+                }
+            }
+            Spacer(minLength: 12)
+            if let current = nodes.last, !current.path.isEmpty {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: current.path)])
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.borderless)
+                .help("在访达中显示 \(current.path)")
+            }
+            Text(Format.bytes(total))
+                .font(.callout.weight(.semibold).monospacedDigit())
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 9)
+    }
+
+    private func crumb(_ title: String, systemImage: String?, isCurrent: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let systemImage { Image(systemName: systemImage) }
+                Text(title).lineLimit(1)
+            }
+            .font(.callout.weight(isCurrent ? .semibold : .regular))
+            .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(isCurrent ? Color.secondary.opacity(0.12) : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isCurrent)
+    }
+}
+
 private struct NodeRow: View {
     @Environment(AppModel.self) private var model
     let node: DiskNode
-    let total: Int64
+    let parentSize: Int64
+    let open: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         let label = DiskLabels.label(for: node)
         let cleanable: (size: Int64, section: CleanSection?) =
             node.kind == .folder ? model.cleanableSize(under: node.path) : (0, nil)
+        let fraction = Double(node.size) / Double(max(parentSize, 1))
+        let canOpen = node.children != nil
         HStack(spacing: 10) {
             Image(systemName: label.symbol)
                 .font(.system(size: 13, weight: .medium))
-                .frame(width: 26, height: 26)
+                .frame(width: 28, height: 28)
                 .foregroundStyle(node.kind == .virtual ? Color.secondary : Color.accentColor)
                 .background((node.kind == .virtual ? Color.secondary : Color.accentColor).opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(label.title).lineLimit(1)
+                    Text(label.title).fontWeight(.medium).lineLimit(1)
                     if node.kind == .folder, label.title != node.name {
                         Text(node.name).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                     }
@@ -201,19 +290,45 @@ private struct NodeRow: View {
             }
             Spacer(minLength: 12)
             if cleanable.size > 0, let section = cleanable.section {
-                Button("可清理 \(Format.bytes(cleanable.size))") { model.currentSection = section }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .help("在“\(section.title)”中查看")
+                Button {
+                    model.currentSection = section
+                } label: {
+                    Label("可清理 \(Format.bytes(cleanable.size))", systemImage: "sparkles")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.purple.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.purple)
+                }
+                .buttonStyle(.plain)
+                .help("在“\(section.title)”中查看")
             }
-            ShareBar(fraction: Double(node.size) / Double(max(total, 1)))
-                .frame(width: 64, height: 5)
+            ShareBar(fraction: fraction, color: node.kind == .virtual ? .gray : .accentColor)
+                .frame(width: 90, height: 6)
+            Text(fraction >= 0.001 ? fraction.formatted(.percent.precision(.fractionLength(fraction < 0.1 ? 1 : 0))) : "<0.1%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
             Text(Format.bytes(node.size))
                 .monospacedDigit()
                 .frame(width: 80, alignment: .trailing)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(canOpen ? (hovering ? Color.accentColor : Color.secondary) : .clear)
+                .frame(width: 12)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(hovering && canOpen ? Color.accentColor.opacity(0.07) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture { if canOpen { open() } }
+        .help(canOpen ? "点击查看里面的内容" : "")
         .contextMenu {
+            if canOpen {
+                Button("打开", action: open)
+            }
             if node.kind == .folder || node.kind == .looseFiles, !node.path.isEmpty {
                 Button("在访达中显示") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: node.path)])
