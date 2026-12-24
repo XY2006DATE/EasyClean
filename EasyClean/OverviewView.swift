@@ -18,22 +18,35 @@ struct OverviewView: View {
             if let tree = model.diskTree, let container = model.container {
                 let nodes = Self.resolve(trail, in: tree)
                 let current = nodes.last
-                if current == nil {
-                    summary(tree: tree, container: container)
-                }
-                Breadcrumbs(nodes: nodes, total: current?.size ?? container.used) { depth in
-                    withAnimation(.snappy) { trail = Array(trail.prefix(depth)) }
-                }
-                Divider()
                 let children = current?.children ?? Self.topLevel(tree)
                 let parentSize = current?.size ?? container.used
-                List(children) { node in
-                    NodeRow(node: node, parentSize: parentSize) {
-                        withAnimation(.snappy) { trail.append(node.id) }
+                // 概况卡片随列表一起滚动，路径栏固定在顶部：窗口再小也能看到足够多的行。
+                ScrollView {
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        if current == nil {
+                            summary(tree: tree, container: container)
+                        }
+                        Section {
+                            ForEach(children) { node in
+                                NodeRow(node: node, parentSize: parentSize) {
+                                    withAnimation(.snappy) { trail.append(node.id) }
+                                }
+                                .padding(.horizontal, 14)
+                                Divider().padding(.leading, 58).padding(.trailing, 14)
+                            }
+                        } header: {
+                            Breadcrumbs(nodes: nodes, total: current?.size ?? container.used) { depth in
+                                withAnimation(.snappy) { trail = Array(trail.prefix(depth)) }
+                            }
+                            .background(.bar)
+                            .overlay(alignment: .bottom) { Divider() }
+                        }
                     }
+                    .padding(.bottom, 12)
+                    // 超宽窗口时限制内容宽度，名称和大小不会隔得太远。
+                    .frame(maxWidth: 1180)
+                    .frame(maxWidth: .infinity)
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
                 .id(trail.last ?? "root")
                 .transition(.opacity)
             } else {
@@ -121,21 +134,13 @@ struct OverviewView: View {
 
             FlowLegend(segments: segments + [Segment(id: "free", title: "可用", size: container.free, color: Color.secondary.opacity(0.25))])
 
-            HStack(spacing: 14) {
-                Text("可清理：").font(.callout).foregroundStyle(.secondary)
-                ForEach(CleanSection.cleanable) { section in
-                    Button("\(section.title) \(Format.bytes(model.total(section)))") {
-                        model.currentSection = section
-                    }
-                    .buttonStyle(.link)
-                    .font(.callout)
-                }
-            }
+            FlowLinks(model: model)
 
             if Double(hidden) > Double(container.used) * 0.05 {
                 HStack {
                     Image(systemName: "lock")
                     Text("有 \(Format.bytes(hidden)) 受系统保护无法统计。授予“完全磁盘访问权限”后可以看到更多。")
+                        .fixedSize(horizontal: false, vertical: true)
                     Button("打开设置") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                     }
@@ -289,29 +294,13 @@ private struct NodeRow: View {
                 }
             }
             Spacer(minLength: 12)
-            if cleanable.size > 0, let section = cleanable.section {
-                Button {
-                    model.currentSection = section
-                } label: {
-                    Label("可清理 \(Format.bytes(cleanable.size))", systemImage: "sparkles")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.purple.opacity(0.12), in: Capsule())
-                        .foregroundStyle(.purple)
-                }
-                .buttonStyle(.plain)
-                .help("在“\(section.title)”中查看")
+            // 宽窗口显示完整信息；变窄时依次收起占比条、缩短“可清理”标签。
+            ViewThatFits(in: .horizontal) {
+                trailing(cleanable: cleanable, fraction: fraction, bar: true, compactTag: false)
+                trailing(cleanable: cleanable, fraction: fraction, bar: false, compactTag: false)
+                trailing(cleanable: cleanable, fraction: fraction, bar: false, compactTag: true)
             }
-            ShareBar(fraction: fraction, color: node.kind == .virtual ? .gray : .accentColor)
-                .frame(width: 90, height: 6)
-            Text(fraction >= 0.001 ? fraction.formatted(.percent.precision(.fractionLength(fraction < 0.1 ? 1 : 0))) : "<0.1%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .trailing)
-            Text(Format.bytes(node.size))
-                .monospacedDigit()
-                .frame(width: 80, alignment: .trailing)
+            .layoutPriority(1)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(canOpen ? (hovering ? Color.accentColor : Color.secondary) : .clear)
@@ -340,6 +329,41 @@ private struct NodeRow: View {
             }
         }
     }
+
+    private func trailing(cleanable: (size: Int64, section: CleanSection?), fraction: Double,
+                          bar: Bool, compactTag: Bool) -> some View {
+        HStack(spacing: 10) {
+            if cleanable.size > 0, let section = cleanable.section {
+                Button {
+                    model.currentSection = section
+                } label: {
+                    Label(compactTag ? Format.bytes(cleanable.size) : "可清理 \(Format.bytes(cleanable.size))",
+                          systemImage: "sparkles")
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.purple.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.purple)
+                }
+                .buttonStyle(.plain)
+                .help("可清理 \(Format.bytes(cleanable.size))，在“\(section.title)”中查看")
+            }
+            if bar {
+                ShareBar(fraction: fraction, color: node.kind == .virtual ? .gray : .accentColor)
+                    .frame(width: 90, height: 6)
+            }
+            Text(fraction >= 0.001 ? fraction.formatted(.percent.precision(.fractionLength(fraction < 0.1 ? 1 : 0))) : "<0.1%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+            Text(Format.bytes(node.size))
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(width: 80, alignment: .trailing)
+        }
+        .fixedSize()
+    }
 }
 
 private struct StatTile: View {
@@ -359,7 +383,7 @@ private struct StatTile: View {
                     .contentTransition(.numericText())
                     .animation(.snappy, value: value)
                 if let caption {
-                    Text(caption).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    Text(caption).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             Spacer(minLength: 0)
@@ -367,5 +391,29 @@ private struct StatTile: View {
         .padding(10)
         .frame(maxWidth: .infinity)
         .background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// “可清理”各分类的链接，窗口窄时自动换行。
+private struct FlowLinks: View {
+    let model: AppModel
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), alignment: .leading)], alignment: .leading, spacing: 6) {
+            ForEach(CleanSection.cleanable) { section in
+                Button {
+                    model.currentSection = section
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: section.symbol)
+                        Text(section.title)
+                        Text(Format.bytes(model.total(section))).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .font(.callout)
+                    .lineLimit(1)
+                }
+                .buttonStyle(.link)
+            }
+        }
     }
 }
