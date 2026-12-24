@@ -25,9 +25,17 @@ EasyClean 打开即自动扫描，把可以安全重新生成的内容按大小�
 | Python | `.venv` `venv` `.tox` `.pytest_cache` `.mypy_cache` `.ruff_cache` |
 | 其他 | Elixir、Haskell、.NET、Zig、CMake |
 
+默认扫描整个主目录（跳过“资源库”“图片”“音乐”等）。为了不误删，以下情况会被排除：
+
+- 目录在 git 仓库里但没有被 `.gitignore` 忽略，说明它是提交进仓库的源码（例如 Chromium 自带的 `node_modules`）
+- `third_party`、`vendor` 下随源码提交的第三方代码
+- docker compose 的数据卷（如 `docker/volumes`）
+
 可以按“多久没改动”筛选（1 个月 / 3 个月 / 半年），优先清理闲置项目。
 
 **开发缓存** — Xcode DerivedData / DeviceSupport / 模拟器缓存、SwiftPM、CocoaPods、npm、Yarn、pnpm、Bun、pip、uv、Poetry、Go、Cargo、Gradle、Maven、Pub、Homebrew、JetBrains 等 30 多处。可能需要保留的（Xcode Archives、Maven 仓库、Hugging Face 模型）会标记为“谨慎”，全选时不会被勾上。
+
+**模拟器与 SDK** — 开发者 Mac 上最占空间的部分：逐个列出 iOS 模拟器（含上次使用时间）、模拟器运行时（标出重复和异常的版本）、真机调试符号（按系统版本）、Android 模拟器、系统镜像和 NDK。模拟器和运行时通过 `xcrun simctl` 删除，不会弄乱 Xcode 的状态；运行中的模拟器不能勾选，每个平台最新的运行时、最近连接设备的调试符号、正在被模拟器使用的系统镜像默认不会被全选。
 
 **应用缓存** — `~/Library/Caches` 下各个应用的缓存，按应用名显示；系统自身的缓存不会列出。
 
@@ -42,6 +50,8 @@ EasyClean 打开即自动扫描，把可以安全重新生成的内容按大小�
 - 默认**移到废纸篓**，可以恢复；关闭该选项后直接永久删除，空间立即释放
 - 清理前会弹出确认，显示条目数和总大小
 - 只读目录（如 Go 模块缓存）会先恢复写权限再删除
+- 不碰 `~/Library/Developer/CoreDevice/DeviceFS`：它是 Xcode 挂载的虚拟文件系统，看上去有几十 GB，实际不占空间
+- 不碰编辑器的 `User/globalStorage`（Cursor 等的 AI 对话记录保存在这里）
 
 ## 构建
 
@@ -83,7 +93,9 @@ EasyClean/
 ├── ContentView.swift       界面
 └── Core/
     ├── Rules.swift         清理规则
-    ├── Scanner.swift       扫描
+    ├── Scanner.swift       扫描项目、缓存
+    ├── DeviceScanner.swift 模拟器、运行时、Android SDK
+    ├── Shell.swift         调用 xcrun / git
     ├── DiskUsage.swift     基于 fts 的大小计算
     ├── Cleaner.swift       删除 / 移到废纸篓
     ├── AppModel.swift      状态

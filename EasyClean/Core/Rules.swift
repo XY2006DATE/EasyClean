@@ -74,15 +74,20 @@ nonisolated enum Rules {
         ".git", ".hg", ".svn", "Library", ".Trash", "Applications",
         ".cache", ".npm", ".cargo", ".rustup", ".gradle-global", ".m2", ".pnpm-store",
         "DerivedData", ".idea", ".vscode",
+        // 大型仓库里随源码提交的第三方代码（如 Chromium 的 third_party 有数十万个目录），
+        // 里面的 node_modules 等是仓库的一部分，不能删，跳过也让扫描快得多。
+        "third_party", "vendor",
+    ]
+
+    /// 以用户主目录为扫描根时，第一层跳过这些非项目目录。
+    static let skipInHome: Set<String> = [
+        "Library", "Pictures", "Movies", "Music", "Public", "Applications", "go",
     ]
 
     /// 全局开发缓存（固定路径）。`~` 会被展开为用户主目录。
     static let devCaches: [CacheDefinition] = [
         CacheDefinition(name: "Xcode DerivedData", group: "Xcode", path: "~/Library/Developer/Xcode/DerivedData",
                         note: "编译中间产物，删除后首次编译会变慢"),
-        CacheDefinition(name: "iOS DeviceSupport", group: "Xcode", path: "~/Library/Developer/Xcode/iOS DeviceSupport",
-                        note: "旧设备调试符号，连接设备时会重新生成"),
-        CacheDefinition(name: "watchOS DeviceSupport", group: "Xcode", path: "~/Library/Developer/Xcode/watchOS DeviceSupport"),
         CacheDefinition(name: "Xcode Archives", group: "Xcode", path: "~/Library/Developer/Xcode/Archives",
                         note: "历史打包归档，包含 dSYM，删除前请确认", caution: true),
         CacheDefinition(name: "模拟器缓存", group: "Xcode", path: "~/Library/Developer/CoreSimulator/Caches"),
@@ -100,11 +105,18 @@ nonisolated enum Rules {
         CacheDefinition(name: "node-gyp", group: "JavaScript", path: "~/Library/Caches/node-gyp"),
         CacheDefinition(name: "Electron 缓存", group: "JavaScript", path: "~/Library/Caches/electron"),
         CacheDefinition(name: "Playwright 浏览器", group: "JavaScript", path: "~/Library/Caches/ms-playwright"),
+        CacheDefinition(name: "Expo 模拟器 App 缓存", group: "JavaScript", path: "~/.expo/ios-simulator-app-cache"),
+        CacheDefinition(name: "Expo APK 缓存", group: "JavaScript", path: "~/.expo/android-apk-cache"),
+        CacheDefinition(name: "Expo Go", group: "JavaScript", path: "~/.expo/expo-go",
+                        note: "下载的 Expo Go 客户端，需要时会重新下载"),
+        CacheDefinition(name: "Chrome DevTools MCP", group: "JavaScript", path: "~/.cache/chrome-devtools-mcp"),
 
         CacheDefinition(name: "pip 缓存", group: "Python", path: "~/Library/Caches/pip"),
         CacheDefinition(name: "uv 缓存", group: "Python", path: "~/.cache/uv"),
         CacheDefinition(name: "Poetry 缓存", group: "Python", path: "~/Library/Caches/pypoetry"),
         CacheDefinition(name: "Hugging Face 缓存", group: "Python", path: "~/.cache/huggingface",
+                        note: "已下载的模型，删除后需重新下载", caution: true),
+        CacheDefinition(name: "ModelScope 缓存", group: "Python", path: "~/.cache/modelscope",
                         note: "已下载的模型，删除后需重新下载", caution: true),
 
         CacheDefinition(name: "Go 构建缓存", group: "Go", path: "~/Library/Caches/go-build"),
@@ -118,12 +130,31 @@ nonisolated enum Rules {
         CacheDefinition(name: "Maven 仓库", group: "JVM", path: "~/.m2/repository",
                         note: "本地仓库，离线构建需要时请保留", caution: true),
 
+        CacheDefinition(name: "Android 缓存", group: "Android", path: "~/.android/cache"),
+        CacheDefinition(name: "Gradle 守护进程日志", group: "JVM", path: "~/.gradle/daemon"),
+
         CacheDefinition(name: "Flutter Pub 缓存", group: "Flutter", path: "~/.pub-cache"),
+        CacheDefinition(name: "Dart 分析服务器缓存", group: "Flutter", path: "~/.dartServer"),
         CacheDefinition(name: "Homebrew 缓存", group: "工具", path: "~/Library/Caches/Homebrew"),
         CacheDefinition(name: "JetBrains 缓存", group: "工具", path: "~/Library/Caches/JetBrains"),
-        CacheDefinition(name: "VS Code 缓存", group: "工具", path: "~/Library/Application Support/Code/CachedData"),
         CacheDefinition(name: "用户日志", group: "系统", path: "~/Library/Logs"),
-    ]
+    ] + editorCaches
+
+    /// VS Code 系编辑器（Cursor、Antigravity 等）。只清理纯缓存，
+    /// 不碰 User/globalStorage —— 那里保存着 AI 对话记录和插件数据。
+    static let editorCaches: [CacheDefinition] = {
+        let editors = ["Code", "Cursor", "Antigravity", "Windsurf", "Qoder", "Trae", "Kiro"]
+        let parts: [(folder: String, label: String)] = [
+            ("CachedData", "编译缓存"), ("CachedExtensionVSIXs", "扩展安装包"),
+            ("Cache", "网页缓存"), ("Code Cache", "脚本缓存"), ("GPUCache", "GPU 缓存"), ("logs", "日志"),
+        ]
+        return editors.flatMap { editor in
+            parts.map { part in
+                CacheDefinition(name: "\(editor == "Code" ? "VS Code" : editor) \(part.label)", group: "编辑器",
+                                path: "~/Library/Application Support/\(editor)/\(part.folder)")
+            }
+        }
+    }()
 }
 
 nonisolated struct CacheDefinition: Sendable, Hashable {

@@ -27,23 +27,56 @@ nonisolated enum Cleaner {
 
         for item in items {
             if Task.isCancelled { break }
-            do {
-                try remove(item.url, moveToTrash: moveToTrash, fm: fm)
+            if item.inUse {
+                result.failures.append((item.url, "正在使用中，请先关闭后再清理"))
+                continue
+            }
+            if let message = perform(item, moveToTrash: moveToTrash, fm: fm) {
+                result.failures.append((item.url, message))
+            } else {
                 result.removed.append(item.url)
                 result.freed += item.size ?? 0
-            } catch {
-                // 只读目录（如 Go 模块缓存）先改权限再试一次。
-                DiskUsage.makeWritable(item.url)
-                do {
-                    try remove(item.url, moveToTrash: moveToTrash, fm: fm)
-                    result.removed.append(item.url)
-                    result.freed += item.size ?? 0
-                } catch {
-                    result.failures.append((item.url, error.localizedDescription))
-                }
             }
         }
         return result
+    }
+
+    /// 执行删除，成功返回 nil，失败返回错误说明。
+    private static func perform(_ item: CleanItem, moveToTrash: Bool, fm: FileManager) -> String? {
+        switch item.action {
+        case .remove:
+            return removeWithRetry(item.url, moveToTrash: moveToTrash, fm: fm)
+        case .androidAVD(let ini):
+            if let error = removeWithRetry(item.url, moveToTrash: moveToTrash, fm: fm) { return error }
+            return removeWithRetry(ini, moveToTrash: moveToTrash, fm: fm)
+        case .simulator(let udid):
+            Shell.run("/usr/bin/xcrun", ["simctl", "shutdown", udid])
+            return tool(["simctl", "delete", udid])
+        case .simulatorRuntime(let id):
+            return tool(["simctl", "runtime", "delete", id])
+        }
+    }
+
+    private static func tool(_ arguments: [String]) -> String? {
+        guard let output = Shell.run("/usr/bin/xcrun", arguments) else { return "无法运行 xcrun，请确认已安装 Xcode" }
+        guard output.status == 0 else { return output.stderr.isEmpty ? "xcrun 退出码 \(output.status)" : output.stderr }
+        return nil
+    }
+
+    private static func removeWithRetry(_ url: URL, moveToTrash: Bool, fm: FileManager) -> String? {
+        do {
+            try remove(url, moveToTrash: moveToTrash, fm: fm)
+            return nil
+        } catch {
+            // 只读目录（如 Go 模块缓存）先改权限再试一次。
+            DiskUsage.makeWritable(url)
+            do {
+                try remove(url, moveToTrash: moveToTrash, fm: fm)
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
     }
 
     private static func remove(_ url: URL, moveToTrash: Bool, fm: FileManager) throws {

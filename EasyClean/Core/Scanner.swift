@@ -20,41 +20,132 @@ nonisolated enum Scanner {
 
     // MARK: 项目依赖
 
-    @concurrent
-    static func findProjectArtifacts(in roots: [URL]) async -> [CleanItem] {
-        var results: [CleanItem] = []
-        var seen = Set<String>()
-        let fm = FileManager.default
-
-        for root in roots {
-            if Task.isCancelled { break }
-            DiskUsage.walk(root.path, options: FTS_PHYSICAL | FTS_NOCHDIR | FTS_NOSTAT_TYPE) { entry in
-                if Task.isCancelled { return .stop }
-                guard Int32(entry.pointee.fts_info) == FTS_D else { return .next }
-                let level = Int(entry.pointee.fts_level)
-                if level == 0 { return .next }
-                if level > maxDepth { return .skip }
-
-                let path = String(cString: entry.pointee.fts_path)
-                let name = (path as NSString).lastPathComponent
-
-                if Rules.artifactNames.contains(name) {
-                    let parent = (path as NSString).deletingLastPathComponent
-                    if let rule = matchRule(name: name, path: path, parent: parent, fm: fm) {
-                        if seen.insert(path).inserted {
-                            results.append(makeProjectItem(path: path, parent: parent, rule: rule, fm: fm))
+    /// 扫描项目产物。每个扫描目录下的一级子目录并行遍历，找到一批就推送一批，
+    /// 界面不用等全部扫完才出结果。
+    static func projectArtifacts(in roots: [URL]) -> AsyncStream<[CleanItem]> {
+        AsyncStream { continuation in
+            let task = Task.detached(priority: .userInitiated) {
+                let jobs = subtreeJobs(for: normalized(roots))
+                await withTaskGroup(of: Void.self) { group in
+                    var pending = jobs[...]
+                    func startNext() {
+                        guard let job = pending.popFirst() else { return }
+                        group.addTask {
+                            let found = scanSubtree(job)
+                            let kept = found.filter { !isTrackedByGit($0.url.path) }
+                            if !kept.isEmpty { continuation.yield(kept) }
                         }
-                        return .skip
+                    }
+                    for _ in 0..<max(4, ProcessInfo.processInfo.activeProcessorCount) { startNext() }
+                    for await _ in group {
+                        if Task.isCancelled { group.cancelAll(); break }
+                        startNext()
                     }
                 }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
 
-                if Rules.skipDirectories.contains(name) { return .skip }
-                if name.hasPrefix(".") { return .skip }
-                if packageSuffixes.contains(where: { name.hasSuffix($0) }) { return .skip }
-                return .next
+    private struct SubtreeJob: Sendable {
+        let path: String
+        /// 子树根本身相对扫描根的深度。
+        let baseLevel: Int
+    }
+
+    /// 去掉被其他扫描目录包含的目录（比如同时添加了 ~ 和 ~/Desktop）。
+    private static func normalized(_ roots: [URL]) -> [URL] {
+        let paths = roots.map { $0.standardizedFileURL.path }
+        return roots.enumerated().filter { index, _ in
+            let path = paths[index]
+            return !paths.enumerated().contains { other, candidate in
+                other != index && candidate != path && path.hasPrefix(candidate + "/")
+            }
+        }.map(\.element)
+    }
+
+    /// 把每个扫描根拆成一级子目录，便于并行。扫描根下直接命中的产物单独作为一个只含自身的任务。
+    private static func subtreeJobs(for roots: [URL]) -> [SubtreeJob] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.standardizedFileURL.path
+        var jobs: [SubtreeJob] = []
+        for root in roots {
+            let rootPath = root.standardizedFileURL.path
+            guard let children = try? fm.contentsOfDirectory(atPath: rootPath) else { continue }
+            for name in children {
+                let path = (rootPath as NSString).appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
+                if rootPath == home, Rules.skipInHome.contains(name) { continue }
+                if !Rules.artifactNames.contains(name), shouldSkip(name) { continue }
+                jobs.append(SubtreeJob(path: path, baseLevel: 1))
             }
         }
+        return jobs
+    }
+
+    private static func shouldSkip(_ name: String) -> Bool {
+        Rules.skipDirectories.contains(name)
+            || name.hasPrefix(".")
+            || packageSuffixes.contains(where: { name.hasSuffix($0) })
+    }
+
+    private static func scanSubtree(_ job: SubtreeJob) -> [CleanItem] {
+        var results: [CleanItem] = []
+        let fm = FileManager.default
+        DiskUsage.walk(job.path, options: FTS_PHYSICAL | FTS_NOCHDIR | FTS_NOSTAT_TYPE) { entry in
+            if Task.isCancelled { return .stop }
+            guard Int32(entry.pointee.fts_info) == FTS_D else { return .next }
+            let level = Int(entry.pointee.fts_level) + job.baseLevel
+            if level > maxDepth { return .skip }
+
+            let path = String(cString: entry.pointee.fts_path)
+            let name = (path as NSString).lastPathComponent
+
+            if Rules.artifactNames.contains(name) {
+                let parent = (path as NSString).deletingLastPathComponent
+                if let rule = matchRule(name: name, path: path, parent: parent, fm: fm) {
+                    results.append(makeProjectItem(path: path, parent: parent, rule: rule, fm: fm))
+                    return .skip
+                }
+            }
+            if name == "volumes", isDockerVolumes(path, fm: fm) { return .skip }
+            return shouldSkip(name) ? .skip : .next
+        }
         return results
+    }
+
+    /// docker compose 挂载的数据卷（如 dify/docker/volumes）是服务的运行数据，
+    /// 里面的 .venv、node_modules 由容器管理，删除会破坏服务。
+    private static func isDockerVolumes(_ path: String, fm: FileManager) -> Bool {
+        let parent = (path as NSString).deletingLastPathComponent
+        return ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"].contains {
+            fm.fileExists(atPath: (parent as NSString).appendingPathComponent($0))
+        }
+    }
+
+    /// 目录在 git 仓库里且没有被 .gitignore 忽略，说明它是提交进仓库的源码
+    /// （例如 Chromium 里自带的 node_modules），不是可以重新生成的产物。
+    static func isTrackedByGit(_ path: String) -> Bool {
+        guard Shell.hasDeveloperTools, isInsideGitRepo(path) else { return false }
+        let parent = (path as NSString).deletingLastPathComponent
+        let name = (path as NSString).lastPathComponent
+        guard let output = Shell.run("/usr/bin/git", ["-C", parent, "check-ignore", "-q", "--", name]) else {
+            return false
+        }
+        // 0：被忽略（是产物）；1：未被忽略（属于仓库）；128：出错，按产物处理。
+        return output.status == 1
+    }
+
+    private static func isInsideGitRepo(_ path: String) -> Bool {
+        var current = (path as NSString).deletingLastPathComponent
+        let fm = FileManager.default
+        while current.count > 1 {
+            if fm.fileExists(atPath: (current as NSString).appendingPathComponent(".git")) { return true }
+            current = (current as NSString).deletingLastPathComponent
+        }
+        return false
     }
 
     private static func matchRule(name: String, path: String, parent: String, fm: FileManager) -> ArtifactRule? {

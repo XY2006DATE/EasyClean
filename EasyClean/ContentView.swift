@@ -109,9 +109,7 @@ private struct SectionView: View {
                 Task { await model.clean(section) }
             }
         } message: {
-            Text(model.moveToTrash
-                 ? "可以在废纸篓中恢复。清空废纸篓后才会真正释放空间。"
-                 : "删除后无法恢复。依赖和缓存可以通过重新安装或编译生成。")
+            Text(confirmMessage)
         }
         .alert(resultTitle, isPresented: showResult) {
             Button("好") { model.lastResult = nil }
@@ -165,6 +163,18 @@ private struct SectionView: View {
 
     private var confirmTitle: String {
         "清理 \(model.selectedItems(in: section).count) 项，共 \(Format.bytes(model.selectedSize(in: section)))？"
+    }
+
+    private var confirmMessage: String {
+        let selected = model.selectedItems(in: section)
+        var lines = [model.moveToTrash
+                     ? "可以在废纸篓中恢复。清空废纸篓后才会真正释放空间。"
+                     : "删除后无法恢复。依赖和缓存可以通过重新安装或编译生成。"]
+        let viaTool = selected.filter { !$0.action.supportsTrash }.count
+        if viaTool > 0 {
+            lines.append("其中 \(viaTool) 个模拟器或运行时会通过 Xcode 工具直接删除，不经过废纸篓。")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private var showResult: Binding<Bool> {
@@ -276,6 +286,7 @@ private struct ItemRow: View {
             Toggle("", isOn: selected)
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .disabled(item.inUse)
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                 .resizable()
                 .frame(width: 28, height: 28)
@@ -287,7 +298,12 @@ private struct ItemRow: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(.tint.opacity(0.15), in: Capsule())
-                    if item.caution {
+                    if item.inUse {
+                        Label("运行中", systemImage: "play.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                            .help("正在运行，关闭后才能清理")
+                    } else if item.caution {
                         Label("谨慎", systemImage: "exclamationmark.triangle.fill")
                             .font(.caption2)
                             .foregroundStyle(.orange)
@@ -317,6 +333,7 @@ private struct ItemRow: View {
         .onTapGesture { model.toggle(item) }
         .contextMenu {
             Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                .disabled(!FileManager.default.fileExists(atPath: item.url.path))
             Button("拷贝路径") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(item.url.path, forType: .string)
