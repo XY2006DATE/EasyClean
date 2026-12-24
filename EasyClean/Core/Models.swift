@@ -79,6 +79,8 @@ nonisolated struct CleanItem: Identifiable, Hashable, Sendable {
     var action: CleanAction = .remove
     /// 正在使用（如已启动的模拟器），不能清理。
     var inUse: Bool = false
+    /// 用来显示图标的应用路径（应用缓存）。
+    var iconPath: String? = nil
 }
 
 nonisolated enum Format {

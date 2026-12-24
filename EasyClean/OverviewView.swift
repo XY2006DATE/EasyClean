@@ -21,7 +21,8 @@ struct OverviewView: View {
                         NodeRow(node: node, total: container.used)
                     }
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             } else {
                 analyzing
             }
@@ -54,25 +55,21 @@ struct OverviewView: View {
     private func summary(tree: DiskNode, container: ContainerInfo) -> some View {
         let segments = Self.segments(tree: tree)
         let hidden = (tree.children ?? []).flatMap { $0.children ?? [] }.first { $0.id == "virtual:data-hidden" }?.size ?? 0
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("已用 \(Format.bytes(container.used))")
-                    .font(.title2.weight(.semibold))
-                Text("/ \(Format.bytes(container.capacity))，可用 \(Format.bytes(container.free))")
-                    .foregroundStyle(.secondary)
-                if let purgeable = model.purgeable, purgeable > 0 {
-                    Text("（另有 \(Format.bytes(purgeable)) 可由系统自动清除）")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .help("APFS 快照、iCloud 已上传的本地副本等，系统需要空间时会自动删除")
-                }
-                Spacer()
-                if model.isAnalyzing {
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                StatTile(title: "已用", value: container.used, symbol: "internaldrive.fill", color: .blue,
+                         caption: "共 \(Format.bytes(container.capacity))")
+                StatTile(title: "可用", value: container.free, symbol: "checkmark.circle.fill", color: .green,
+                         caption: model.purgeable.flatMap { $0 > 0 ? "另有 \(Format.bytes($0)) 可自动清除" : nil })
+                StatTile(title: "EasyClean 可清理", value: model.totalCleanable, symbol: "sparkles", color: .purple,
+                         caption: model.scanning.isEmpty ? "点下方分类查看" : "仍在扫描…")
+            }
+            if model.isAnalyzing {
+                HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("正在更新…").font(.caption).foregroundStyle(.secondary)
+                    Text("正在更新分析结果…").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .monospacedDigit()
 
             GeometryReader { proxy in
                 HStack(spacing: 1) {
@@ -91,8 +88,7 @@ struct OverviewView: View {
             FlowLegend(segments: segments + [Segment(id: "free", title: "可用", size: container.free, color: Color.secondary.opacity(0.25))])
 
             HStack(spacing: 14) {
-                Label("EasyClean 能清理 \(Format.bytes(model.totalCleanable))", systemImage: "sparkles")
-                    .foregroundStyle(.tint)
+                Text("可清理：").font(.callout).foregroundStyle(.secondary)
                 ForEach(CleanSection.cleanable) { section in
                     Button("\(section.title) \(Format.bytes(model.total(section)))") {
                         model.currentSection = section
@@ -115,8 +111,10 @@ struct OverviewView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .card()
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
     }
 
     /// 列表顶层：把"数据"卷拆开，和顶部条形图一致。
@@ -179,8 +177,11 @@ private struct NodeRow: View {
             node.kind == .folder ? model.cleanableSize(under: node.path) : (0, nil)
         HStack(spacing: 10) {
             Image(systemName: label.symbol)
-                .frame(width: 18)
-                .foregroundStyle(node.kind == .virtual ? .secondary : Color.accentColor)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 26, height: 26)
+                .foregroundStyle(node.kind == .virtual ? Color.secondary : Color.accentColor)
+                .background((node.kind == .virtual ? Color.secondary : Color.accentColor).opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(label.title).lineLimit(1)
@@ -206,7 +207,7 @@ private struct NodeRow: View {
                     .help("在“\(section.title)”中查看")
             }
             ShareBar(fraction: Double(node.size) / Double(max(total, 1)))
-                .frame(width: 60, height: 6)
+                .frame(width: 64, height: 5)
             Text(Format.bytes(node.size))
                 .monospacedDigit()
                 .frame(width: 80, alignment: .trailing)
@@ -226,15 +227,30 @@ private struct NodeRow: View {
     }
 }
 
-private struct ShareBar: View {
-    let fraction: Double
+private struct StatTile: View {
+    let title: String
+    let value: Int64
+    let symbol: String
+    let color: Color
+    var caption: String?
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule().fill(.tint).frame(width: max(2, proxy.size.width * min(1, fraction)))
+        HStack(spacing: 10) {
+            SymbolBadge(symbol: ItemStyle.Symbol(name: symbol, color: color), size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(Format.bytes(value))
+                    .font(.title3.weight(.semibold).monospacedDigit())
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: value)
+                if let caption {
+                    Text(caption).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                }
             }
+            Spacer(minLength: 0)
         }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

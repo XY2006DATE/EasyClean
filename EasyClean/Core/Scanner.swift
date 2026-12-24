@@ -231,22 +231,15 @@ nonisolated enum Scanner {
             // 系统自身的缓存通常受保护，删除也会被立即重建，跳过以免误伤。
             let isSystem = name.hasPrefix("com.apple.") || name == "CloudKit" || name == "FamilyCircle"
             if isSystem { return nil }
+            let app = name.contains(".") ? NSWorkspaceBridge.urlForApplication(bundleIdentifier: name) : nil
             return CleanItem(
                 url: url,
-                title: displayName(forCacheFolder: name),
+                title: app?.deletingPathExtension().lastPathComponent ?? name,
                 tag: "缓存",
                 detail: Format.abbreviatedPath(url),
-                lastModified: values?.contentModificationDate
+                lastModified: values?.contentModificationDate,
+                iconPath: app?.path
             )
         }
-    }
-
-    /// 尝试把 bundle id（如 com.google.Chrome）转换成应用名。
-    private static func displayName(forCacheFolder name: String) -> String {
-        if name.contains("."),
-           let appURL = NSWorkspaceBridge.urlForApplication(bundleIdentifier: name) {
-            return appURL.deletingPathExtension().lastPathComponent
-        }
-        return name
     }
 }

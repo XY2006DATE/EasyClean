@@ -32,48 +32,51 @@ func drawMaster() -> CGImage {
                         bytesPerRow: 0, space: space,
                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
 
+    // Flat, solid tile on the macOS icon grid: no gradient, no shadow.
     let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let shape = CGPath(roundedRect: tile, cornerWidth: 185, cornerHeight: 185, transform: nil)
-
-    // Soft drop shadow under the tile.
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28,
-                  color: CGColor(gray: 0, alpha: 0.28))
-    ctx.addPath(shape)
-    ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+    ctx.addPath(CGPath(roundedRect: tile, cornerWidth: 185, cornerHeight: 185, transform: nil))
+    ctx.setFillColor(CGColor(srgbRed: 0.04, green: 0.52, blue: 1.0, alpha: 1))
     ctx.fillPath()
-    ctx.restoreGState()
 
-    // Teal → blue diagonal gradient.
+    // One white broom, tilted, centred on the tile.
+    let blue = CGColor(srgbRed: 0.04, green: 0.52, blue: 1.0, alpha: 1)
     ctx.saveGState()
-    ctx.addPath(shape)
-    ctx.clip()
-    let gradient = CGGradient(colorsSpace: space, colors: [
-        CGColor(srgbRed: 0.20, green: 0.86, blue: 0.76, alpha: 1),
-        CGColor(srgbRed: 0.15, green: 0.45, blue: 0.95, alpha: 1),
-    ] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(gradient, start: CGPoint(x: tile.minX, y: tile.maxY),
-                           end: CGPoint(x: tile.maxX, y: tile.minY), options: [])
-
-    // Subtle top highlight for depth.
-    let gloss = CGGradient(colorsSpace: space, colors: [
-        CGColor(gray: 1, alpha: 0.18), CGColor(gray: 1, alpha: 0),
-    ] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(gloss, start: CGPoint(x: 0, y: tile.maxY),
-                           end: CGPoint(x: 0, y: tile.midY), options: [])
-
-    // Sparkles.
-    ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 18,
-                  color: CGColor(srgbRed: 0.05, green: 0.2, blue: 0.5, alpha: 0.35))
+    // The broom's own centre is about 20pt below its origin; shift so it sits in the middle.
+    ctx.translateBy(x: tile.midX + 18, y: tile.midY + 12)
+    ctx.rotate(by: -.pi / 5.5)
+    ctx.scaleBy(x: 0.86, y: 0.86)
+    ctx.translateBy(x: 0, y: 20)
     ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-    ctx.addPath(sparkle(center: CGPoint(x: 480, y: 470), radius: 250))
+
+    // Handle.
+    ctx.addPath(CGPath(roundedRect: CGRect(x: -30, y: 40, width: 60, height: 330),
+                       cornerWidth: 30, cornerHeight: 30, transform: nil))
     ctx.fillPath()
-    ctx.setFillColor(CGColor(gray: 1, alpha: 0.92))
-    ctx.addPath(sparkle(center: CGPoint(x: 715, y: 705), radius: 95))
+
+    // Ferrule (band joining handle and bristles).
+    ctx.addPath(CGPath(roundedRect: CGRect(x: -95, y: -20, width: 190, height: 70),
+                       cornerWidth: 22, cornerHeight: 22, transform: nil))
     ctx.fillPath()
-    ctx.setFillColor(CGColor(gray: 1, alpha: 0.8))
-    ctx.addPath(sparkle(center: CGPoint(x: 735, y: 300), radius: 55))
+
+    // Bristles: a fan that widens downwards, with a rounded bottom edge.
+    let bristles = CGMutablePath()
+    bristles.move(to: CGPoint(x: -105, y: -40))
+    bristles.addLine(to: CGPoint(x: 105, y: -40))
+    bristles.addLine(to: CGPoint(x: 185, y: -330))
+    bristles.addQuadCurve(to: CGPoint(x: -185, y: -330), control: CGPoint(x: 0, y: -365))
+    bristles.closeSubpath()
+    ctx.addPath(bristles)
     ctx.fillPath()
+
+    // Slits between bristle tufts, in the background colour.
+    ctx.setStrokeColor(blue)
+    ctx.setLineWidth(22)
+    ctx.setLineCap(.round)
+    for x in [-62.0, 0.0, 62.0] {
+        ctx.move(to: CGPoint(x: x * 0.55, y: -150))
+        ctx.addLine(to: CGPoint(x: x * 1.35, y: -380))
+    }
+    ctx.strokePath()
     ctx.restoreGState()
 
     return ctx.makeImage()!

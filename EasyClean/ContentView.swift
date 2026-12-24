@@ -13,7 +13,7 @@ struct ContentView: View {
         @Bindable var model = model
         NavigationSplitView {
             Sidebar(section: $model.currentSection)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220)
+                .navigationSplitViewColumnWidth(min: 210, ideal: 230)
         } detail: {
             switch model.currentSection {
             case .overview:
@@ -26,7 +26,7 @@ struct ContentView: View {
             }
         }
         .task { model.scanAll() }
-        .frame(minWidth: 820, minHeight: 520)
+        .frame(minWidth: 880, minHeight: 560)
     }
 }
 
@@ -38,22 +38,32 @@ private struct Sidebar: View {
 
     var body: some View {
         List(selection: $section) {
-            ForEach(CleanSection.allCases) { section in
-                NavigationLink(value: section) {
-                    HStack {
-                        Label(section.title, systemImage: section.symbol)
-                        Spacer()
-                        if model.scanning.contains(section) || (section == .overview && model.isAnalyzing) {
-                            ProgressView().controlSize(.mini)
-                        }
-                        Text(Format.bytes(section == .overview ? (model.container?.used ?? 0) : model.total(section)))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+            Section("分析") {
+                row(.overview, value: model.container?.used, busy: model.isAnalyzing)
+            }
+            Section("清理") {
+                ForEach(CleanSection.cleanable) { section in
+                    row(section, value: model.total(section), busy: model.scanning.contains(section))
                 }
             }
         }
-        .safeAreaInset(edge: .bottom) { DiskStatus().padding() }
+        .safeAreaInset(edge: .bottom) { DiskStatus().padding(12) }
+    }
+
+    private func row(_ section: CleanSection, value: Int64?, busy: Bool) -> some View {
+        NavigationLink(value: section) {
+            HStack {
+                Label(section.title, systemImage: section.symbol)
+                Spacer()
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else if let value, value > 0 {
+                    Text(Format.bytes(value))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 
@@ -65,20 +75,38 @@ private struct DiskStatus: View {
         let status: (available: Int64, total: Int64)? = model.container.map { ($0.free, $0.capacity) } ?? model.volume
         if let volume = status, volume.total > 0 {
             let used = Double(volume.total - volume.available) / Double(volume.total)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("磁盘可用 \(Format.bytes(volume.available))")
-                    .font(.caption.weight(.medium))
-                ProgressView(value: used)
-                    .tint(used > 0.9 ? .red : .accentColor)
-                Text("共 \(Format.bytes(volume.total))")
-                    .font(.caption2)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "internaldrive.fill").foregroundStyle(.secondary)
+                    Text("Macintosh HD").font(.caption.weight(.semibold))
+                    Spacer()
+                    Text("\(Int(used * 100))%").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                ShareBar(fraction: used, color: used > 0.9 ? .red : used > 0.75 ? .orange : .accentColor)
+                    .frame(height: 6)
+                Text("可用 \(Format.bytes(volume.available))，共 \(Format.bytes(volume.total))")
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
+                if model.totalCleanable > 0 {
+                    Label("可清理 \(Format.bytes(model.totalCleanable))", systemImage: "sparkles")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tint)
+                }
             }
+            .padding(10)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }
 
 // MARK: - Section
+
+private struct ItemGroup: Identifiable {
+    let name: String
+    let items: [CleanItem]
+    var id: String { name }
+    var size: Int64 { items.reduce(0) { $0 + ($1.size ?? 0) } }
+}
 
 private struct SectionView: View {
     @Environment(AppModel.self) private var model
@@ -87,25 +115,36 @@ private struct SectionView: View {
 
     var body: some View {
         let items = model.visibleItems(section)
+        let groups = Self.group(items, section: section)
+        let largest = items.compactMap(\.size).max() ?? 1
         VStack(spacing: 0) {
-            Header(section: section)
-            Divider()
+            Header(section: section, itemCount: items.count)
             if items.isEmpty {
                 emptyState
             } else {
-                List(items) { item in
-                    ItemRow(item: item)
+                List {
+                    ForEach(groups) { group in
+                        if groups.count > 1 {
+                            Section {
+                                rows(group, largest: largest)
+                            } header: {
+                                GroupHeader(group: group, section: section)
+                            }
+                        } else {
+                            rows(group, largest: largest)
+                        }
+                    }
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
-            Divider()
             footer
         }
         .navigationTitle(section.title)
         .toolbar {
             ToolbarItemGroup {
                 Button("全选", systemImage: "checklist.checked") { model.selectAll(in: section) }
-                    .help("全选（需谨慎的条目除外）")
+                    .help("全选（需谨慎和运行中的条目除外）")
                 Button("取消全选", systemImage: "checklist.unchecked") { model.deselectAll(in: section) }
                 Button("重新扫描", systemImage: "arrow.clockwise") { model.scan(section) }
                     .disabled(model.scanning.contains(section))
@@ -125,6 +164,19 @@ private struct SectionView: View {
         }
     }
 
+    @ViewBuilder
+    private func rows(_ group: ItemGroup, largest: Int64) -> some View {
+        ForEach(group.items) { item in
+            ItemRow(item: item, group: group.name, largest: largest)
+        }
+    }
+
+    private static func group(_ items: [CleanItem], section: CleanSection) -> [ItemGroup] {
+        let grouped = Dictionary(grouping: items) { ItemStyle.group(for: $0, in: section) }
+        return grouped.map { ItemGroup(name: $0.key, items: $0.value) }
+            .sorted { $0.size > $1.size }
+    }
+
     @ViewBuilder private var emptyState: some View {
         if model.scanning.contains(section) {
             ProgressView("正在扫描…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -138,12 +190,16 @@ private struct SectionView: View {
     private var footer: some View {
         @Bindable var model = model
         let count = model.selectedItems(in: section).count
+        let size = model.selectedSize(in: section)
         return HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("已选 \(count) 项")
+                Text(count == 0 ? "勾选要清理的项目" : "已选 \(count) 项")
                     .font(.callout)
-                Text(Format.bytes(model.selectedSize(in: section)))
-                    .font(.title3.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text(Format.bytes(size))
+                    .font(.title2.weight(.semibold).monospacedDigit())
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: size)
             }
             Spacer()
             Toggle("移到废纸篓", isOn: $model.moveToTrash)
@@ -152,11 +208,15 @@ private struct SectionView: View {
             Button {
                 confirming = true
             } label: {
-                if model.isCleaning {
-                    ProgressView().controlSize(.small).frame(width: 60)
-                } else {
-                    Text("清理").frame(width: 60)
+                HStack(spacing: 6) {
+                    if model.isCleaning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "sparkles")
+                    }
+                    Text(count == 0 ? "清理" : "清理 \(Format.bytes(size))")
                 }
+                .frame(minWidth: 110)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -166,6 +226,7 @@ private struct SectionView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private var confirmTitle: String {
@@ -209,22 +270,72 @@ private struct SectionView: View {
 private struct Header: View {
     @Environment(AppModel.self) private var model
     let section: CleanSection
+    let itemCount: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(section.summary)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
+                SymbolBadge(symbol: ItemStyle.Symbol(name: section.symbol, color: .accentColor), size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(Format.bytes(model.total(section)))
+                            .font(.title.weight(.semibold).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .animation(.snappy, value: model.total(section))
+                        Text("\(itemCount) 项可清理")
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(section.summary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer()
-                if model.isMeasuring(section) {
-                    ProgressView().controlSize(.small)
-                    Text("正在计算大小…").font(.caption).foregroundStyle(.secondary)
+                if model.scanning.contains(section) {
+                    VStack(spacing: 4) {
+                        ProgressView().controlSize(.small)
+                        Text(model.isMeasuring(section) ? "计算大小…" : "扫描中…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             if section == .projects { ProjectControls() }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .card()
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
+    }
+}
+
+private struct GroupHeader: View {
+    @Environment(AppModel.self) private var model
+    let group: ItemGroup
+    let section: CleanSection
+
+    var body: some View {
+        let symbol = ItemStyle.symbol(forGroup: group.name)
+        let selectable = group.items.filter { !$0.caution && !$0.inUse }
+        let allSelected = !selectable.isEmpty && selectable.allSatisfy { model.selection.contains($0.url) }
+        HStack(spacing: 8) {
+            Image(systemName: symbol.name).foregroundStyle(symbol.color)
+            Text(group.name).font(.headline)
+            Text("\(group.items.count) 项 · \(Format.bytes(group.size))")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer()
+            if !selectable.isEmpty {
+                Button(allSelected ? "取消本组" : "选择本组") {
+                    for item in selectable {
+                        if allSelected { model.selection.remove(item.url) } else { model.selection.insert(item.url) }
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
@@ -234,12 +345,11 @@ private struct ProjectControls: View {
     var body: some View {
         @Bindable var model = model
         HStack(alignment: .center, spacing: 8) {
-            Text("扫描目录").font(.callout.weight(.medium))
+            Image(systemName: "folder").foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(model.projectRoots, id: \.self) { root in
                         HStack(spacing: 4) {
-                            Image(systemName: "folder")
                             Text(Format.abbreviatedPath(root))
                             Button {
                                 model.removeRoot(root)
@@ -251,11 +361,11 @@ private struct ProjectControls: View {
                             .help("不再扫描这个目录")
                         }
                         .font(.caption)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(.quaternary, in: Capsule())
                     }
-                    Button("添加…", systemImage: "plus", action: addRoot)
+                    Button("添加目录", systemImage: "plus", action: addRoot)
                         .controlSize(.small)
                 }
             }
@@ -286,56 +396,51 @@ private struct ProjectControls: View {
 private struct ItemRow: View {
     @Environment(AppModel.self) private var model
     let item: CleanItem
+    let group: String
+    let largest: Int64
 
     var body: some View {
-        let selected = Binding(get: { model.selection.contains(item.url) }, set: { _ in model.toggle(item) })
+        let isSelected = model.selection.contains(item.url)
+        let selected = Binding(get: { isSelected }, set: { _ in model.toggle(item) })
         HStack(spacing: 12) {
             Toggle("", isOn: selected)
                 .toggleStyle(.checkbox)
                 .labelsHidden()
                 .disabled(item.inUse)
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
-                .resizable()
-                .frame(width: 28, height: 28)
-            VStack(alignment: .leading, spacing: 2) {
+            icon
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(item.title).fontWeight(.medium).lineLimit(1)
-                    Text(item.tag)
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(.tint.opacity(0.15), in: Capsule())
-                    if item.inUse {
-                        Label("运行中", systemImage: "play.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.green)
-                            .help("正在运行，关闭后才能清理")
-                    } else if item.caution {
-                        Label("谨慎", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                            .help("这里可能有你想保留的数据，默认不会被全选")
-                    }
+                    tagView
+                    statusBadge
                 }
                 HStack(spacing: 6) {
                     Text(item.detail).lineLimit(1).truncationMode(.middle)
                     if let age = Format.age(item.lastModified) {
-                        Text("· \(age)")
+                        Text("· \(age)").fixedSize()
                     }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 12)
             if let size = item.size {
+                ShareBar(fraction: Double(size) / Double(max(largest, 1)),
+                         color: ItemStyle.symbol(forGroup: group).color)
+                    .frame(width: 56, height: 5)
                 Text(Format.bytes(size))
                     .font(.body.monospacedDigit())
                     .foregroundStyle(size > 1 << 30 ? .primary : .secondary)
+                    .frame(width: 84, alignment: .trailing)
             } else {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).frame(width: 148, alignment: .trailing)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(isSelected ? Color.accentColor.opacity(0.08) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .opacity(item.inUse ? 0.6 : 1)
         .contentShape(Rectangle())
         .onTapGesture { model.toggle(item) }
         .contextMenu {
@@ -345,6 +450,46 @@ private struct ItemRow: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(item.url.path, forType: .string)
             }
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let image = ItemStyle.appIcon(for: item) {
+            Image(nsImage: image).resizable().frame(width: 30, height: 30)
+        } else {
+            SymbolBadge(symbol: ItemStyle.symbol(forGroup: group), size: 28)
+                .padding(1)
+        }
+    }
+
+    /// 生态/分组以外的补充标签（例如 node_modules、iOS 27.0）。
+    @ViewBuilder private var tagView: some View {
+        let extra: String? = {
+            let parts = item.tag.components(separatedBy: " · ")
+            if parts.count > 1 { return parts.last }
+            return item.tag == group || item.tag == "缓存" ? nil : item.tag
+        }()
+        if let extra {
+            Text(extra)
+                .font(.caption2.monospaced())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.quaternary, in: Capsule())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var statusBadge: some View {
+        if item.inUse {
+            Label("运行中", systemImage: "play.circle.fill")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.green)
+                .help("正在运行，关闭后才能清理")
+        } else if item.caution {
+            Label("谨慎", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.orange)
+                .help("这里可能有你想保留的数据，默认不会被全选")
         }
     }
 }
