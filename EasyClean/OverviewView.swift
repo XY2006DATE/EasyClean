@@ -140,7 +140,7 @@ struct OverviewView: View {
                 HStack {
                     Image(systemName: "lock")
                     Text("有 \(Format.bytes(hidden)) 受系统保护无法统计。授予“完全磁盘访问权限”后可以看到更多。")
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1...3)
                     Button("打开设置") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                     }

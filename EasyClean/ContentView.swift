@@ -288,10 +288,12 @@ private struct Header: View {
                         Text("\(itemCount) 项可清理")
                             .foregroundStyle(.secondary)
                     }
+                    // 不要用 fixedSize：计算窗口最小尺寸时宽度会被压到很窄，
+                    // 文字逐字换行后高度暴涨，整个窗口内容会被撑大、上下错位。
                     Text(section.summary)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1...2)
                 }
                 Spacer()
                 if model.scanning.contains(section) {
