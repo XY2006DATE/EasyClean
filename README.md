@@ -55,9 +55,15 @@ EasyClean 打开即自动扫描，把可以安全重新生成的内容按大小�
 - 不碰 `~/Library/Developer/CoreDevice/DeviceFS`：它是 Xcode 挂载的虚拟文件系统，看上去有几十 GB，实际不占空间
 - 不碰编辑器的 `User/globalStorage`（Cursor 等的 AI 对话记录保存在这里）
 
+## 下载
+
+在 [Releases](https://github.com/XY2006DATE/EasyClean/releases/latest) 下载 `EasyClean-x.y.zip`，解压后把 EasyClean 拖进“应用程序”即可。安装包已用 Developer ID 签名并经过 Apple 公证，支持 macOS 14 及以上（Apple 芯片与 Intel）。
+
+为了统计整块磁盘，建议在“系统设置 › 隐私与安全性 › 完全磁盘访问权限”中允许 EasyClean。
+
 ## 构建
 
-需要 Xcode 27 与 macOS 27。
+需要 Xcode 27；编译出的应用支持 macOS 14 及以上。
 
 ```bash
 git clone https://github.com/XY2006DATE/EasyClean.git
